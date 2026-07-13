@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { GraduationCap, Menu, X } from "lucide-react";
+import Image from "next/image";
+import { Menu, X } from "lucide-react";
 import { NavLinks } from "@/components/layout/nav-links";
 import { LogoutButton } from "@/components/layout/logout-button";
 
@@ -27,14 +28,9 @@ export function MobileSidebar() {
           />
           <div className="relative flex w-64 flex-col bg-white shadow-xl">
             <div className="flex items-center justify-between px-5 py-5">
-              <div className="flex items-center gap-2">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900 text-white">
-                  <GraduationCap className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-slate-900">Coral Academy</p>
-                  <p className="text-xs text-slate-500">Payroll Dashboard</p>
-                </div>
+              <div>
+                <Image src="/coral-academy-logo.png" alt="Coral Academy" width={140} height={24} />
+                <p className="mt-2 text-xs text-slate-500">Payroll Dashboard</p>
               </div>
               <button
                 type="button"

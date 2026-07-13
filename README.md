@@ -17,6 +17,7 @@ RPC, Row Level Security, and a modular Next.js App Router structure.
 - [Seeding the database](#seeding-the-database)
 - [Environment variables](#environment-variables)
 - [Running locally](#running-locally)
+- [Weekly payroll emails (automated)](#weekly-payroll-emails-automated)
 - [Deploying to Vercel](#deploying-to-vercel)
 - [Pushing this project to GitHub](#pushing-this-project-to-github)
 
@@ -59,7 +60,8 @@ app/
     page.tsx            Dashboard: summary cards + charts
     teachers/            Teacher management (list, add, edit)
     classes/             Class records (search / sort / filter)
-    payroll/              Payroll table, period filter, Mark as Paid, CSV export
+    payroll/              Payroll table, period filter, Mark as Paid, CSV export, Email History
+  api/cron/payroll-emails/  Cron endpoint that triggers the weekly payroll email run
   layout.tsx            Root layout (fonts, metadata)
   globals.css            Tailwind entrypoint + theme tokens
 components/
@@ -68,15 +70,22 @@ components/
   features/              Feature-scoped components (auth, teachers, classes, payroll, dashboard)
 hooks/                   Reserved for shared client hooks as the app grows
 lib/
-  supabase/              Browser / server / proxy(middleware) Supabase client factories
+  supabase/              Browser / server / proxy(middleware) / service-role Supabase client factories
   validations/            Zod schemas
-  env.ts                  Typed, validated environment variable access
+  env.ts                  Typed, validated CLIENT-safe environment variable access
+  env-server.ts            Typed, validated SERVER-ONLY environment variable access
+  payroll-week.ts          Timezone-aware Monday-Friday week boundaries + schedule gate
+  cron-auth.ts              Verifies the cron endpoint's shared secret
 services/                 Server-side data access layer (one file per domain: teachers,
-                           classes, payroll, dashboard) — the only place that talks to Supabase
+                           classes, payroll, dashboard, email) — the only place that talks to Supabase
+  email/                   Resend client, email log queries, send+log orchestration, resend action
+templates/
+  payroll-email.ts          Mobile-responsive HTML for the weekly payroll summary email
 types/
   database.ts             Hand-maintained types mirroring the Postgres schema
 utils/                    Formatting, CSS class merging, CSV export, chart color tokens
 supabase/sql/              All SQL — schema, RPC functions, RLS policies, seed data
+vercel.json                 Vercel Cron schedule
 public/                    Static assets
 ```
 
@@ -126,6 +135,10 @@ see `supabase/sql/03_policies.sql`.
    3. `02_functions.sql`
    4. `03_policies.sql`
    5. `04_seed.sql` (optional but recommended — see below)
+   6. `05_payroll_email_logs.sql`
+   7. `06_payroll_email_logs_policies.sql`
+   8. `07_weekly_payroll_function.sql`
+   9. `08_payroll_email_logs_seed.sql` (optional — demo data for the Email History section)
 3. Create the administrator account: **Authentication → Users → Add User**, enter an email and
    password, and check **Auto Confirm User**. There is no in-app signup by design; create any
    additional admins the same way.
@@ -165,6 +178,19 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=  # Project Settings -> API -> anon public key
 Both are safe to expose client-side — access is governed by Row Level Security, not by keeping
 the anon key secret. Never commit `.env.local` (it's already gitignored).
 
+The weekly payroll email feature needs seven more (all **server-only** — see the next section
+for what each one does and why):
+
+```
+SUPABASE_SERVICE_ROLE_KEY=   # Project Settings -> API -> service_role secret. Bypasses RLS.
+RESEND_API_KEY=               # https://resend.com API key
+EMAIL_FROM_ADDRESS=onboarding@resend.dev
+PAYROLL_DAY=FRI
+PAYROLL_HOUR=19
+PAYROLL_TIMEZONE=America/New_York
+CRON_SECRET=                  # random string; also set in Vercel so Cron can authenticate
+```
+
 ## Running locally
 
 ```bash
@@ -183,15 +209,128 @@ npm run start   # run the production build locally
 npm run lint    # ESLint
 ```
 
+## Weekly payroll emails (automated)
+
+Every Friday, an automated job calculates each teacher's payroll for that Monday–Friday and
+emails them an individual summary — no manual button click, no browser involved. Actual money
+transfer is explicitly out of scope; this only calculates, emails, and logs.
+
+### How it authenticates without a logged-in admin
+
+Two different trust mechanisms are involved, and it's worth understanding why:
+
+- **Database access**: the cron job runs on a timer with no browser, no cookies, no admin
+  session — so it can't satisfy the `authenticated`-only RLS policies the rest of the app uses.
+  It uses the Supabase **service role key** instead, which bypasses RLS entirely. This client
+  (`lib/supabase/service-role.ts`) is used *only* inside the cron job and its email service —
+  everything else in the app keeps using the normal authenticated, RLS-respecting client.
+- **Endpoint access**: the route itself (`/api/cron/payroll-emails`) requires a
+  `Authorization: Bearer <CRON_SECRET>` header on every request, checked in
+  `lib/cron-auth.ts`. Vercel automatically sends this header when invoking a scheduled
+  function, as long as a `CRON_SECRET` env var is configured on the project. No browser code
+  ever calls this endpoint, and it always requires the secret — including for manual testing.
+
+### Why the calculation isn't duplicated
+
+The existing `calculate_payroll` RPC is scoped to a calendar month (`payroll_period`, e.g.
+`"2026-07"`) and persists into the `payroll` table. A payroll *week* (Monday–Friday) is a
+different granularity, so it can't reuse that function's signature directly. Instead, the
+actual amount formula — `hours × rate` for per-hour teachers, `classes × rate` for per-class —
+was factored out into `compute_payroll_amount()`, a small SQL function that **both**
+`calculate_payroll` (monthly) and the new `calculate_weekly_payroll` (weekly) call. The formula
+itself exists in exactly one place. `calculate_weekly_payroll` is a pure read — it does not
+write to the `payroll` table, since that table's schema and constraints are month-only. Weekly
+amounts are persisted in `payroll_email_logs` instead, which is this feature's own historical
+record.
+
+Because weekly payroll isn't tied to the existing monthly payout workflow, these emails always
+report **Payroll Status: Pending** with no payment date — there's no "mark weekly payroll as
+paid" action, consistent with money transfer being out of scope. The monthly Payroll Dashboard
+remains the only place payout status is tracked.
+
+### How the Vercel Cron schedule actually works
+
+`vercel.json` schedules the job for `0 23 * * 5` — Friday at 23:00 UTC — because **Vercel Cron
+schedules are static and cannot read environment variables**; there's no templating in
+`vercel.json`. To make the schedule genuinely configurable via `PAYROLL_DAY`/`PAYROLL_HOUR`/
+`PAYROLL_TIMEZONE` without redeploying, the endpoint itself re-checks those env vars on every
+invocation (`lib/payroll-week.ts`) and only actually runs the job if "now" (converted to
+`PAYROLL_TIMEZONE`) matches the configured day/hour — otherwise it responds
+`{ "skipped": true }`. `vercel.json` controls *when Vercel calls the endpoint*; the env vars
+control *whether the endpoint does anything* and *which week it calculates*.
+
+**Note on the fixed UTC time**: `23:00 UTC` corresponds to 7:00 PM US Eastern during Daylight
+Time (EDT, UTC-4). During Standard Time (EST, UTC-5, roughly early Nov–early Mar), it fires at
+6:00 PM Eastern instead — a one-hour drift twice a year from DST transitions, since a static
+cron string can't self-adjust. If you need precision through DST changes, either accept the
+`shouldRunPayrollJobNow` gate blocking the mismatched hour (delaying that one run) or adjust the
+`vercel.json` hour twice a year. Duplicate protection means an extra or delayed firing is always
+safe — it can never cause a second email.
+
+### Duplicate protection
+
+Before sending, the job checks `payroll_email_logs` for an existing **`sent`** row for that
+exact teacher + `week_start` + `week_end` — if found, it skips (no new row, no new email). This
+is also enforced at the database level with a partial unique index, so it holds even under
+concurrent runs.
+
+### Failure handling
+
+Each teacher is processed independently, wrapped in its own try/catch. A missing API key, an
+invalid email, a Resend API error, a network timeout, or any unexpected error is caught, logged
+to `payroll_email_logs` with `status = 'failed'` and the full error message, and the loop
+continues to the next teacher — one failure never stops the run.
+
+### Admin UI
+
+The Payroll page (`/payroll`) has an **Email History** section below the existing payroll
+table: every send attempt, filterable by teacher/week/status, showing amount, status, sent
+time, Resend message ID, and error message. Failed rows get a **Resend Email** button, which
+re-runs the same send-and-log logic under the admin's own authenticated session (not the
+service role key).
+
+### Testing locally, without waiting for Friday
+
+The endpoint accepts a `force=true` query param (still requires `CRON_SECRET`) and optional
+`week_start`/`week_end` overrides:
+
+```bash
+# Unauthorized requests are rejected:
+curl http://localhost:3000/api/cron/payroll-emails
+# -> 401 {"error":"Unauthorized"}
+
+# Authorized, but outside the configured day/hour — skips without sending:
+curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/payroll-emails
+# -> {"skipped":true,...}
+
+# Force a run for a specific week (use a week that has real seeded classes,
+# e.g. 2026-04-06 to 2026-04-10, or 2026-06-01 to 2026-06-05):
+curl -H "Authorization: Bearer $CRON_SECRET" \
+  "http://localhost:3000/api/cron/payroll-emails?force=true&week_start=2026-04-06&week_end=2026-04-10"
+```
+
+`$CRON_SECRET` is whatever you set in `.env.local`. **Note on Resend's sandbox mode**: without a
+verified sending domain, `onboarding@resend.dev` can only deliver to the email address on your
+own Resend account — sends to the seeded `@coralacademy.com` addresses will fail with a clear
+"sandbox mode" error from Resend, which is expected and actually a good way to see the
+failure-logging path work. To see a real successful send, temporarily point one teacher's email
+at your own address, run the command above, then change it back.
+
 ## Deploying to Vercel
 
 1. Push this repository to GitHub (see below).
 2. In [Vercel](https://vercel.com/new), import the `teacher-payroll-dashboard` repository.
    Framework preset (Next.js) is auto-detected — no build configuration changes needed.
-3. Add the two environment variables from `.env.example` (`NEXT_PUBLIC_SUPABASE_URL`,
-   `NEXT_PUBLIC_SUPABASE_ANON_KEY`) in **Project Settings → Environment Variables**, using the
-   same Supabase project you set up above.
+3. Add **all nine** environment variables from `.env.example` in
+   **Project Settings → Environment Variables**: the two Supabase client vars, plus
+   `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `EMAIL_FROM_ADDRESS`, `PAYROLL_DAY`,
+   `PAYROLL_HOUR`, `PAYROLL_TIMEZONE`, and `CRON_SECRET`. The Vercel Cron schedule in
+   `vercel.json` is picked up automatically on deploy — no separate setup needed.
 4. Deploy. Every subsequent push to the connected branch redeploys automatically.
+5. To change the schedule later: update `PAYROLL_DAY`/`PAYROLL_HOUR`/`PAYROLL_TIMEZONE` in
+   Vercel's environment variables (redeploy to pick them up), **and** update the cron string in
+   `vercel.json` if you want Vercel to actually *invoke* the endpoint at a different time (the
+   env vars alone only change which day the job decides to run once invoked — see above).
 
 No additional configuration (rewrites, custom server, etc.) is required — this is a standard
 Next.js App Router project.

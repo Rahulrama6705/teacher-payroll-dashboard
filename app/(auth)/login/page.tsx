@@ -1,4 +1,4 @@
-import { GraduationCap } from "lucide-react";
+import Image from "next/image";
 import { LoginForm } from "@/components/features/auth/login-form";
 
 export default function LoginPage() {
@@ -6,10 +6,14 @@ export default function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
       <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-8 shadow-sm">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-slate-900 text-white">
-            <GraduationCap className="h-6 w-6" />
-          </div>
-          <h1 className="text-xl font-semibold text-slate-900">Coral Academy</h1>
+          <Image
+            src="/coral-academy-logo.png"
+            alt="Coral Academy"
+            width={200}
+            height={35}
+            className="mb-2"
+            priority
+          />
           <p className="mt-1 text-sm text-slate-500">Sign in to the payroll dashboard</p>
         </div>
         <LoginForm />

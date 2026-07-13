@@ -78,6 +78,39 @@ export type CalculatePayrollResult = {
   payroll_id: string | null;
 };
 
+// Shape returned by the calculate_weekly_payroll RPC function.
+export type WeeklyPayrollResult = {
+  teacher_id: string;
+  teacher_name: string;
+  teacher_email: string;
+  subject: string;
+  rate_type: RateType;
+  hourly_rate: number;
+  total_classes: number;
+  total_hours: number;
+  total_amount: number;
+};
+
+export type PayrollEmailStatus = "sent" | "failed";
+
+export type PayrollEmailLog = {
+  id: string;
+  teacher_id: string;
+  teacher_name: string;
+  teacher_email: string;
+  week_start: string;
+  week_end: string;
+  amount: number;
+  status: PayrollEmailStatus;
+  resend_message_id: string | null;
+  sent_at: string | null;
+  error_message: string | null;
+  cron_run_id: string;
+  created_at: string;
+};
+
+export type PayrollEmailLogInsert = Omit<PayrollEmailLog, "id" | "created_at">;
+
 export type Database = {
   // Required by supabase-js to correctly resolve overloads like insert()/update()
   // against the installed PostgREST version — must match the project's actual version.
@@ -120,6 +153,20 @@ export type Database = {
           },
         ];
       };
+      payroll_email_logs: {
+        Row: PayrollEmailLog;
+        Insert: PayrollEmailLogInsert;
+        Update: Partial<PayrollEmailLogInsert>;
+        Relationships: [
+          {
+            foreignKeyName: "payroll_email_logs_teacher_id_fkey";
+            columns: ["teacher_id"];
+            isOneToOne: false;
+            referencedRelation: "teachers";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: { [_ in never]: never };
     Functions: {
@@ -130,6 +177,10 @@ export type Database = {
       mark_payroll_paid: {
         Args: { p_payroll_id: string };
         Returns: Payroll;
+      };
+      calculate_weekly_payroll: {
+        Args: { p_week_start: string; p_week_end: string };
+        Returns: WeeklyPayrollResult[];
       };
     };
     Enums: { [_ in never]: never };
