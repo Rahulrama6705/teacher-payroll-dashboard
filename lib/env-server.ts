@@ -17,12 +17,13 @@ export const serverEnv = {
     "SUPABASE_SERVICE_ROLE_KEY",
     process.env.SUPABASE_SERVICE_ROLE_KEY
   ),
-  // Intentionally NOT required eagerly (unlike the vars above): a missing
-  // Resend key must surface as a gracefully logged per-teacher email failure,
-  // not an unhandled crash that takes down the whole cron run. See
-  // services/email/resend-client.ts.
-  RESEND_API_KEY: process.env.RESEND_API_KEY ?? "",
-  EMAIL_FROM_ADDRESS: process.env.EMAIL_FROM_ADDRESS || "onboarding@resend.dev",
+  // Intentionally NOT required eagerly (unlike the vars above): missing SMTP
+  // credentials must surface as a gracefully logged per-teacher email
+  // failure, not an unhandled crash that takes down the whole cron run. See
+  // services/email/smtp-client.ts.
+  GMAIL_SMTP_USER: process.env.GMAIL_SMTP_USER ?? "",
+  GMAIL_SMTP_APP_PASSWORD: process.env.GMAIL_SMTP_APP_PASSWORD ?? "",
+  EMAIL_FROM_ADDRESS: process.env.EMAIL_FROM_ADDRESS || "payroll@coralacademy.com",
   PAYROLL_DAY: process.env.PAYROLL_DAY || "FRI",
   PAYROLL_HOUR: process.env.PAYROLL_HOUR || "19",
   PAYROLL_TIMEZONE: process.env.PAYROLL_TIMEZONE || "America/New_York",

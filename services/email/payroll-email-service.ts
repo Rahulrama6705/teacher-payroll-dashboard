@@ -2,7 +2,7 @@ import "server-only";
 import { randomUUID } from "crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, WeeklyPayrollResult } from "@/types/database";
-import { getResendClient } from "@/services/email/resend-client";
+import { getSmtpTransporter } from "@/services/email/smtp-client";
 import { hasSuccessfulEmail, insertEmailLog } from "@/services/email/email-logs";
 import { renderPayrollEmailHtml } from "@/templates/payroll-email";
 import { serverEnv } from "@/lib/env-server";
@@ -79,17 +79,16 @@ export async function sendPayrollEmailForTeacher(
       paymentDate: null,
     });
 
-    const resend = getResendClient();
-    const { data, error } = await resend.emails.send({
-      from: serverEnv.EMAIL_FROM_ADDRESS,
+    const transporter = getSmtpTransporter();
+    // Gmail SMTP requires (or silently rewrites) the From address to match
+    // the authenticated account, so we send as the Gmail user with a
+    // friendly display name rather than EMAIL_FROM_ADDRESS.
+    const info = await transporter.sendMail({
+      from: `"Coral Academy" <${serverEnv.GMAIL_SMTP_USER}>`,
       to: teacher.teacher_email,
       subject: "Weekly Payroll Summary",
       html,
     });
-
-    if (error) {
-      throw new Error(error.message || "Resend API returned an error.");
-    }
 
     await insertEmailLog(supabase, {
       teacher_id: teacher.teacher_id,
@@ -99,7 +98,9 @@ export async function sendPayrollEmailForTeacher(
       week_end: weekEnd,
       amount: teacher.total_amount,
       status: "sent",
-      resend_message_id: data?.id ?? null,
+      // Column predates the provider swaps but still just holds "the
+      // provider's message id for this send" regardless of provider.
+      resend_message_id: info.messageId ?? null,
       sent_at: new Date().toISOString(),
       error_message: null,
       cron_run_id: cronRunId,
