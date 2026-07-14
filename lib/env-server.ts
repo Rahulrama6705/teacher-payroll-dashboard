@@ -21,9 +21,12 @@ export const serverEnv = {
   // credentials must surface as a gracefully logged per-teacher email
   // failure, not an unhandled crash that takes down the whole cron run. See
   // services/email/smtp-client.ts.
+  // The sender is always GMAIL_SMTP_USER itself (see
+  // services/email/payroll-email-service.ts) — there is no separate "from
+  // address" concept, since Gmail SMTP requires the From to match the
+  // authenticated account.
   GMAIL_SMTP_USER: process.env.GMAIL_SMTP_USER ?? "",
   GMAIL_SMTP_APP_PASSWORD: process.env.GMAIL_SMTP_APP_PASSWORD ?? "",
-  EMAIL_FROM_ADDRESS: process.env.EMAIL_FROM_ADDRESS || "payroll@coralacademy.com",
   PAYROLL_DAY: process.env.PAYROLL_DAY || "FRI",
   PAYROLL_HOUR: process.env.PAYROLL_HOUR || "19",
   PAYROLL_TIMEZONE: process.env.PAYROLL_TIMEZONE || "America/New_York",

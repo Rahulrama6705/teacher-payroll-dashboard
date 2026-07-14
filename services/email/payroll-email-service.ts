@@ -81,8 +81,7 @@ export async function sendPayrollEmailForTeacher(
 
     const transporter = getSmtpTransporter();
     // Gmail SMTP requires (or silently rewrites) the From address to match
-    // the authenticated account, so we send as the Gmail user with a
-    // friendly display name rather than EMAIL_FROM_ADDRESS.
+    // the authenticated account — GMAIL_SMTP_USER is the only sender identity.
     const info = await transporter.sendMail({
       from: `"Coral Academy" <${serverEnv.GMAIL_SMTP_USER}>`,
       to: teacher.teacher_email,
